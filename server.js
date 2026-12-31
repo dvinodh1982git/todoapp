@@ -151,6 +151,35 @@ function validateTitle(value) {
   return title;
 }
 
+function validateDueDate(value) {
+  if (value === null || value === undefined || value === '') {
+    return null;
+  }
+  if (typeof value !== 'string') {
+    throw new HttpError(400, 'Due date must be a YYYY-MM-DD string or null.');
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!match) {
+    throw new HttpError(400, 'Due date must use YYYY-MM-DD format.');
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (
+    parsed.getUTCFullYear() !== year ||
+    parsed.getUTCMonth() !== month - 1 ||
+    parsed.getUTCDate() !== day
+  ) {
+    throw new HttpError(400, 'Due date is not a valid calendar date.');
+  }
+  return trimmed;
+}
+
 async function handleApi(req, res, url) {
   const { pathname, searchParams } = url;
 
@@ -164,12 +193,16 @@ async function handleApi(req, res, url) {
     if (req.method === 'POST') {
       const body = await readJsonBody(req);
       const title = validateTitle(body.title);
+      const dueDate = Object.prototype.hasOwnProperty.call(body, 'dueDate')
+        ? validateDueDate(body.dueDate)
+        : null;
       const newTodo = await withStoreLock(async () => {
         const todos = await readTodos();
         const todo = {
           id: crypto.randomUUID(),
           title,
           completed: false,
+          dueDate,
           createdAt: new Date().toISOString(),
         };
         todos.unshift(todo);
@@ -205,15 +238,17 @@ async function handleApi(req, res, url) {
       const body = await readJsonBody(req);
       const hasTitle = Object.prototype.hasOwnProperty.call(body, 'title');
       const hasCompleted = Object.prototype.hasOwnProperty.call(body, 'completed');
+      const hasDueDate = Object.prototype.hasOwnProperty.call(body, 'dueDate');
 
-      if (!hasTitle && !hasCompleted) {
-        throw new HttpError(400, 'Provide a title or completed status to update.');
+      if (!hasTitle && !hasCompleted && !hasDueDate) {
+        throw new HttpError(400, 'Provide a title, dueDate, or completed status to update.');
       }
 
       const nextTitle = hasTitle ? validateTitle(body.title) : undefined;
       if (hasCompleted && typeof body.completed !== 'boolean') {
         throw new HttpError(400, 'Completed status must be a boolean.');
       }
+      const nextDueDate = hasDueDate ? validateDueDate(body.dueDate) : undefined;
 
       const updated = await withStoreLock(async () => {
         const todos = await readTodos();
@@ -227,6 +262,9 @@ async function handleApi(req, res, url) {
         }
         if (hasCompleted) {
           todo.completed = body.completed;
+        }
+        if (hasDueDate) {
+          todo.dueDate = nextDueDate;
         }
 
         await writeTodos(todos);
